@@ -1,4 +1,4 @@
-import { McpServer } from '@modelcontextprotocol/server';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/server';
 import {
   acceptIncomingRequestParamsSchema,
   createRoomLinkParamsSchema,
@@ -61,11 +61,82 @@ import {
   updateRoomTaskStatus,
 } from './toolCallbacks';
 
-export function createServer() {
+/**
+ * 読み取り専用モードでも残すツール。Chatwork API を GET で呼ぶものだけを並べる。
+ *
+ * `annotations.readOnlyHint` では判定しない。`list_room_messages`（未取得分だけを返す
+ * 既定の挙動が Chatwork 側の取得位置を進める）と `get_room_file`（ダウンロード URL を
+ * 発行できる）は GET でも readOnlyHint を付けていないため、それを基準にすると
+ * メッセージすら読めなくなる。許可リストにしているのは、ツールが増えたときに
+ * 読み取り専用モードで書き込み系が漏れて公開されないようにするため。
+ */
+export const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'get_me',
+  'get_my_status',
+  'list_my_tasks',
+  'list_contacts',
+  'list_rooms',
+  'get_room',
+  'list_room_members',
+  'list_room_messages',
+  'get_room_message',
+  'list_room_tasks',
+  'get_room_task',
+  'list_room_files',
+  'get_room_file',
+  'get_room_link',
+  'list_incoming_requests',
+]);
+
+/**
+ * `CHATWORK_READ_ONLY` の値を解釈する。未設定・空は false（既定はすべてのツールを公開）。
+ *
+ * 書き込みを止めるための設定なので、`yes` のような解釈できない値を黙って false に
+ * 倒さず、例外にして起動（Workers ではリクエスト）を失敗させる。
+ */
+export const parseReadOnly = (raw: string | undefined): boolean => {
+  switch (raw?.trim().toLowerCase()) {
+    case undefined:
+    case '':
+    case 'false':
+    case '0':
+      return false;
+    case 'true':
+    case '1':
+      return true;
+    default:
+      throw new Error(
+        `CHATWORK_READ_ONLY の値が不正です: ${raw}（'true' / '1' / 'false' / '0' のいずれか）`,
+      );
+  }
+};
+
+export interface CreateServerOptions {
+  /** true なら {@link READ_ONLY_TOOL_NAMES} 以外のツールを公開しない。既定は false */
+  readOnly?: boolean;
+}
+
+export function createServer({ readOnly = false }: CreateServerOptions = {}) {
   const server = new McpServer({
     name: 'Chatwork',
     version: __PACKAGE_VERSION__,
   });
+
+  if (readOnly) {
+    // 31 箇所の登録を条件分岐で包む代わりに、登録した直後に取り除く。
+    // 接続前なので remove() による tools/list_changed の通知は飛ばない
+    const registerTool = server.registerTool.bind(server) as (
+      name: string,
+      ...rest: unknown[]
+    ) => RegisteredTool;
+    server.registerTool = ((name: string, ...rest: unknown[]) => {
+      const tool = registerTool(name, ...rest);
+      if (!READ_ONLY_TOOL_NAMES.has(name)) {
+        tool.remove();
+      }
+      return tool;
+    }) as typeof server.registerTool;
+  }
 
   server.registerTool(
     'get_me',

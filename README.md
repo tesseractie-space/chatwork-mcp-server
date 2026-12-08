@@ -92,6 +92,12 @@ Authorization: Bearer YOUR_CHATWORK_API_TOKEN
 環境変数へのフォールバックは**行いません**（サーバの環境変数のアカウントとして
 第三者に操作されるのを防ぐため）。
 
+### 読み取り専用モード
+
+環境変数 `CHATWORK_READ_ONLY=true` を設定すると、Chatwork API を GET で呼ぶツールだけを
+公開します（投稿・編集・削除などのツールを公開しません）。stdio・Streamable HTTP の
+どちらでも使えます。
+
 ## 開発
 
 ```bash
