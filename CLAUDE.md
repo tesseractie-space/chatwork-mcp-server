@@ -26,6 +26,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### 主要コンポーネント
 
 - `src/index.ts` - エントリーポイント（StdioServerTransport でMCPサーバーを起動）
+- `src/worker.ts` - Cloudflare Workers 用のエントリ（`wrangler.jsonc`、手順は `docs/cloudflare-workers.md`）
 - `src/server.ts` - MCPサーバー設定と全ツール定義（40個以上のChatwork操作）
 - `src/chatworkClient.ts` - Chatwork API v2 クライアント実装
 - `src/schema.ts` - Zod スキーマ定義（全APIエンドポイントのパラメータ検証）

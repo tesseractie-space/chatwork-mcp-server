@@ -3,7 +3,7 @@
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { startHttpServer } from './http';
-import { createServer } from './server';
+import { createServer, parseReadOnly } from './server';
 
 /** `--port` / `PORT` を検証する。`listen(NaN)` はランダムなポートで無言起動してしまうため */
 const parsePort = (raw: string): number => {
@@ -65,10 +65,11 @@ async function main() {
   });
 
   const transport = values.transport ?? process.env['MCP_TRANSPORT'] ?? 'stdio';
+  const readOnly = parseReadOnly(process.env['CHATWORK_READ_ONLY']);
 
   switch (transport) {
     case 'stdio':
-      await createServer().connect(new StdioServerTransport());
+      await createServer({ readOnly }).connect(new StdioServerTransport());
       return;
 
     case 'http': {
@@ -78,6 +79,7 @@ async function main() {
       await startHttpServer({
         port: parsePort(values.port ?? process.env['PORT'] ?? '3000'),
         host: values.host ?? process.env['HOST'] ?? '127.0.0.1',
+        readOnly,
         ...(allowedHosts === undefined ? {} : { allowedHosts }),
       });
       return;

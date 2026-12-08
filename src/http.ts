@@ -47,6 +47,8 @@ export interface HttpServerOptions {
    * 省略時はループバック（`localhost` / `127.0.0.1` / `[::1]`）のみを許可する。
    */
   allowedHosts?: string[];
+  /** true なら書き込み系のツールを公開しない（`createServer` の `readOnly`）。既定は false */
+  readOnly?: boolean;
 }
 
 /**
@@ -60,6 +62,7 @@ export async function startHttpServer({
   port,
   host,
   allowedHosts,
+  readOnly = false,
 }: HttpServerOptions): Promise<Server> {
   // port: 0 を渡された場合は listen 後に実際のポートで上書きする
   let boundPort = port;
@@ -84,7 +87,7 @@ export async function startHttpServer({
       return;
     }
 
-    const server = createServer();
+    const server = createServer({ readOnly });
     const transport = new NodeStreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // ステートレス運用の指定
       enableJsonResponse: true,

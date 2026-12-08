@@ -1,0 +1,20 @@
+// Cloudflare Workers で Streamable HTTP のリモート MCP として動かす設定。
+// 手順は docs/cloudflare-workers.md を参照。
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chatwork-mcp-server",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  // chatworkClient.ts の AsyncLocalStorage（node:async_hooks）を使うため
+  "compatibility_flags": ["nodejs_compat"],
+  "define": {
+    // esbuild.config.mjs と同じ置換。package.json の version と一致することを worker.test.ts で確かめている
+    "__PACKAGE_VERSION__": "\"1.0.0\"",
+  },
+  // Workers Logs はリクエスト URL を記録する。URL に秘密パスが含まれるため無効にしておく
+  "observability": {
+    "enabled": false,
+  },
+  // secret: CHATWORK_API_TOKEN / MCP_PATH_SECRET（wrangler secret put で登録する）
+  // 書き込み系のツールを止めるときは "vars": { "CHATWORK_READ_ONLY": "true" } を足す
+}

@@ -63,6 +63,21 @@ describe.skipIf(skipWithoutDist)('dist/index.js', () => {
         await client.close();
       }
     });
+
+    test('CHATWORK_READ_ONLY=true なら書き込み系のツールを公開しない', async () => {
+      const client = await connect({ CHATWORK_READ_ONLY: 'true' });
+      try {
+        const { tools } = await client.listTools();
+        const names = tools.map((tool) => tool.name);
+
+        expect(names).toContain('get_me');
+        expect(names).toContain('list_room_messages');
+        expect(names).not.toContain('post_room_message');
+        expect(names).not.toContain('delete_room_message');
+      } finally {
+        await client.close();
+      }
+    });
   });
 
   /**
