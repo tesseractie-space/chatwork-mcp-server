@@ -4,3 +4,5 @@ coverage
 
 .env.test
 inspector.json
+.wrangler
+.dev.vars*

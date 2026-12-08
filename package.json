@@ -14,6 +14,8 @@
     "build": "node esbuild.config.mjs",
     "dev": "node esbuild.config.mjs --watch",
     "start:http": "node dist/index.js --transport http",
+    "dev:worker": "wrangler dev",
+    "deploy:worker": "wrangler deploy",
     "inspect": "npx -y @modelcontextprotocol/inspector --config ./inspector.json"
   },
   "repository": {
@@ -47,7 +49,8 @@
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.28.0",
     "vitest": "^5.0.1",
-    "@modelcontextprotocol/client": "^2.0.0"
+    "@modelcontextprotocol/client": "^2.0.0",
+    "wrangler": "^4.171.1"
   },
   "engines": {
     "node": ">=20"

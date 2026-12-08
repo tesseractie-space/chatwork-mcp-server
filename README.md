@@ -92,11 +92,18 @@ Authorization: Bearer YOUR_CHATWORK_API_TOKEN
 環境変数へのフォールバックは**行いません**（サーバの環境変数のアカウントとして
 第三者に操作されるのを防ぐため）。
 
+### Cloudflare Workers
+
+Cloudflare Workers にデプロイして、リモート MCP サーバーとして使うこともできます。
+固定のヘッダを送れないクライアント（claude.ai のカスタムコネクタなど）向けに、
+トークンは Worker の secret から使い、推測できない URL パスで接続を制限します。
+手順は [docs/cloudflare-workers.md](docs/cloudflare-workers.md) を参照してください。
+
 ### 読み取り専用モード
 
 環境変数 `CHATWORK_READ_ONLY=true` を設定すると、Chatwork API を GET で呼ぶツールだけを
-公開します（投稿・編集・削除などのツールを公開しません）。stdio・Streamable HTTP の
-どちらでも使えます。
+公開します（投稿・編集・削除などのツールを公開しません）。stdio・Streamable HTTP・
+Cloudflare Workers のいずれでも使えます。
 
 ## 開発
 
@@ -106,13 +113,14 @@ cd chatwork-mcp-server
 npm ci
 ```
 
-| コマンド             | 内容                                            |
-| -------------------- | ----------------------------------------------- |
-| `npm run build`      | esbuild で `dist/index.js` にバンドルする       |
-| `npm run dev`        | ビルドを watch モードで実行する                 |
-| `npm test`           | Vitest でテストを実行する（`.env.test` が必要） |
-| `npm run type-check` | TypeScript の型チェック                         |
-| `npm run lint`       | ESLint + Prettier のチェック                    |
+| コマンド             | 内容                                             |
+| -------------------- | ------------------------------------------------ |
+| `npm run build`      | esbuild で `dist/index.js` にバンドルする        |
+| `npm run dev`        | ビルドを watch モードで実行する                  |
+| `npm test`           | Vitest でテストを実行する（`.env.test` が必要）  |
+| `npm run type-check` | TypeScript の型チェック                          |
+| `npm run lint`       | ESLint + Prettier のチェック                     |
+| `npm run dev:worker` | `wrangler dev` で Workers 版をローカルで起動する |
 
 ### Streamable HTTPでの起動する
 
