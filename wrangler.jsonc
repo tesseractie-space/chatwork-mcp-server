@@ -31,7 +31,7 @@
     "ACCESS_TEAM_DOMAIN": "cold-dream-861e.cloudflareaccess.com",
     // tesseractie-cloudflare-tf-general の output mcp_workers_access_aud の chatwork_mcp の値
     // 空のままだと、Worker はすべてのリクエストに 500 を返す（fail closed）
-    "ACCESS_AUD": "",
+    "ACCESS_AUD": "d62aea2001fe4ecae409d07183fd20eba22dc78a492b396dab7a39fd9937ff31",
     // 書き込み系のツールを止めるときは "CHATWORK_READ_ONLY": "true" を足す
   },
   // secret: CHATWORK_API_TOKEN（wrangler secret put で登録する）
