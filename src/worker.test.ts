@@ -4,18 +4,45 @@ import {
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import ts from 'typescript';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  type Mock,
+  test,
+  vi,
+} from 'vitest';
+import { certsResponse, makeKey, sign, type TestKey } from '../test/accessJwt';
+import { resetJwksCache } from './access';
 import { READ_ONLY_TOOL_NAMES } from './server';
 import worker, { type Env } from './worker';
 
-const PATH_SECRET = 'test-path-secret-0123456789abcdefghijklmnop';
-const BASE = 'https://chatwork-mcp.example.workers.dev';
-const MCP_URL = `${BASE}/mcp/${PATH_SECRET}`;
+const TEAM = 'example.cloudflareaccess.com';
+const AUD = 'test-aud-tag';
+const CERTS_URL = `https://${TEAM}/cdn-cgi/access/certs`;
+const BASE = 'https://chatwork-mcp.example.com';
+const MCP_URL = `${BASE}/mcp`;
 
 const baseEnv: Env = {
   CHATWORK_API_TOKEN: 'token-from-secret',
-  MCP_PATH_SECRET: PATH_SECRET,
+  ACCESS_TEAM_DOMAIN: TEAM,
+  ACCESS_AUD: AUD,
 };
+
+type ChatworkFetch = (input: unknown, init?: RequestInit) => Promise<Response>;
+
+let accessKey: TestKey;
+/** Access が付ける JWT（正しいもの） */
+let accessJwt: string;
+
+const validClaims = () => ({
+  aud: [AUD],
+  iss: `https://${TEAM}`,
+  exp: Math.floor(Date.now() / 1000) + 600,
+  email: 'owner@example.com',
+});
 
 /** ステートレス運用なので initialize を挟まず単発で投げる（http.test.ts と同じ） */
 const postJsonRpc = (
@@ -30,6 +57,7 @@ const postJsonRpc = (
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
+        'Cf-Access-Jwt-Assertion': accessJwt,
         ...headers,
       },
       body: JSON.stringify(body),
@@ -50,22 +78,41 @@ const connect = async (env: Env) => {
   const client = new Client({ name: 'worker-test', version: '0' });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(MCP_URL), {
-      fetch: (input, init) => worker.fetch(new Request(input, init), env),
+      fetch: (input, init) => {
+        const request = new Request(input, init);
+        request.headers.set('Cf-Access-Jwt-Assertion', accessJwt);
+        return worker.fetch(request, env);
+      },
     }),
   );
   return client;
 };
 
 describe('worker.ts', () => {
-  let chatworkApi: ReturnType<typeof vi.fn>;
+  let chatworkApi: Mock<ChatworkFetch>;
+  let certsFetched: number;
+
+  beforeAll(async () => {
+    accessKey = await makeKey('k1');
+    accessJwt = await sign(accessKey, validClaims());
+  });
 
   beforeEach(() => {
+    resetJwksCache();
     // Workers では使わない env のトークンにフォールバックしていないことも確かめる
     vi.stubEnv('CHATWORK_API_TOKEN', 'token-from-process-env');
-    chatworkApi = vi.fn(() =>
+    certsFetched = 0;
+    chatworkApi = vi.fn<ChatworkFetch>(() =>
       Promise.resolve(new Response('{"account_id":1}', { status: 200 })),
     );
-    vi.stubGlobal('fetch', chatworkApi);
+    // Access の certs と Chatwork API の呼び出しを振り分ける
+    vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => {
+      if (input === CERTS_URL) {
+        certsFetched++;
+        return Promise.resolve(certsResponse([accessKey.jwk]));
+      }
+      return chatworkApi(input, init);
+    });
   });
 
   afterEach(() => {
@@ -73,79 +120,108 @@ describe('worker.ts', () => {
     vi.unstubAllEnvs();
   });
 
-  describe('ルーティング', () => {
-    test.each([
-      '/',
-      '/mcp',
-      '/mcp/',
-      `/mcp/${PATH_SECRET}/`,
-      `/mcp/${PATH_SECRET}x`,
-      `/mcp/${PATH_SECRET.slice(0, -1)}`,
-      `/MCP/${PATH_SECRET}`,
-      `/${PATH_SECRET}`,
-      `/mcp/${PATH_SECRET}/mcp`,
-    ])('秘密パス以外（%s）は 404', async (path) => {
-      const response = await postJsonRpc(`${BASE}${path}`, baseEnv, toolsList);
+  describe('Cloudflare Access', () => {
+    test('Access の JWT がなければ 401', async () => {
+      const response = await worker.fetch(
+        new Request(MCP_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(toolsList),
+        }),
+        baseEnv,
+      );
 
-      expect(response.status).toBe(404);
-      expect(await response.text()).toBe('');
+      expect(response.status).toBe(401);
       expect(chatworkApi).not.toHaveBeenCalled();
     });
 
-    test('GET でも秘密パス以外は 404', async () => {
+    test('GET でも JWT がなければ 401（パスを問わない）', async () => {
       const response = await worker.fetch(new Request(`${BASE}/`), baseEnv);
 
-      expect(response.status).toBe(404);
+      expect(response.status).toBe(401);
     });
 
-    test('秘密パスなら 200', async () => {
+    test('形式が不正な JWT なら 401', async () => {
+      const response = await postJsonRpc(MCP_URL, baseEnv, getMeCall, {
+        'Cf-Access-Jwt-Assertion': 'not-a-jwt',
+      });
+
+      expect(response.status).toBe(401);
+      expect(chatworkApi).not.toHaveBeenCalled();
+    });
+
+    test('別の Access アプリ（aud）の JWT なら 401', async () => {
+      const response = await postJsonRpc(MCP_URL, baseEnv, getMeCall, {
+        'Cf-Access-Jwt-Assertion': await sign(accessKey, {
+          ...validClaims(),
+          aud: ['another-app'],
+        }),
+      });
+
+      expect(response.status).toBe(401);
+      expect(chatworkApi).not.toHaveBeenCalled();
+    });
+
+    test('期限切れの JWT なら 401', async () => {
+      const response = await postJsonRpc(MCP_URL, baseEnv, getMeCall, {
+        'Cf-Access-Jwt-Assertion': await sign(accessKey, {
+          ...validClaims(),
+          exp: Math.floor(Date.now() / 1000) - 3600,
+        }),
+      });
+
+      expect(response.status).toBe(401);
+      expect(chatworkApi).not.toHaveBeenCalled();
+    });
+
+    test.each<[string, Env]>([
+      ['ACCESS_AUD が空', { ...baseEnv, ACCESS_AUD: '' }],
+      [
+        'ACCESS_AUD が未設定',
+        { CHATWORK_API_TOKEN: 'token-from-secret', ACCESS_TEAM_DOMAIN: TEAM },
+      ],
+      ['ACCESS_TEAM_DOMAIN が空', { ...baseEnv, ACCESS_TEAM_DOMAIN: ' ' }],
+    ])('%s なら 500 で、何も呼ばない（fail closed）', async (_label, env) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const response = await postJsonRpc(MCP_URL, env, getMeCall);
+
+      expect(response.status).toBe(500);
+      expect(certsFetched).toBe(0);
+      expect(chatworkApi).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('ルーティング', () => {
+    test.each(['/', '/mcp/', '/mcp/abc', '/MCP', '/sse'])(
+      '/mcp 以外（%s）は 404',
+      async (path) => {
+        const response = await postJsonRpc(
+          `${BASE}${path}`,
+          baseEnv,
+          toolsList,
+        );
+
+        expect(response.status).toBe(404);
+        expect(chatworkApi).not.toHaveBeenCalled();
+      },
+    );
+
+    test('/mcp なら 200', async () => {
       const response = await postJsonRpc(MCP_URL, baseEnv, toolsList);
 
       expect(response.status).toBe(200);
     });
 
-    test('クエリ文字列は照合に影響しない', async () => {
+    test('クエリ文字列は影響しない', async () => {
       const response = await postJsonRpc(`${MCP_URL}?a=1`, baseEnv, toolsList);
 
       expect(response.status).toBe(200);
     });
-
-    test('secret の末尾の改行は無視する', async () => {
-      const response = await postJsonRpc(
-        MCP_URL,
-        { ...baseEnv, MCP_PATH_SECRET: `${PATH_SECRET}\n` },
-        toolsList,
-      );
-
-      expect(response.status).toBe(200);
-    });
-  });
-
-  describe('MCP_PATH_SECRET の検証', () => {
-    test.each([
-      ['未設定', undefined],
-      ['空', ''],
-      ['32 文字未満', 'a'.repeat(31)],
-      ['URL で安全でない文字を含む', `${'a'.repeat(32)}/b`],
-    ])('%s ならすべて 404', async (_label, secret) => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const env: Env = { CHATWORK_API_TOKEN: 'token-from-secret' };
-      if (secret !== undefined) {
-        env.MCP_PATH_SECRET = secret;
-      }
-
-      const response = await postJsonRpc(
-        `${BASE}/mcp/${secret ?? ''}`,
-        env,
-        toolsList,
-      );
-
-      expect(response.status).toBe(404);
-    });
   });
 
   describe('Chatwork のトークン', () => {
-    test('secret のトークンを使い、Authorization ヘッダは使わない', async () => {
+    test('secret のトークンを使い、Authorization ヘッダ（claude.ai の OAuth のトークンなど）は使わない', async () => {
       const response = await postJsonRpc(
         MCP_URL,
         { ...baseEnv, CHATWORK_API_TOKEN: 'token-from-secret\n' },
@@ -165,7 +241,7 @@ describe('worker.ts', () => {
 
       const response = await postJsonRpc(
         MCP_URL,
-        { MCP_PATH_SECRET: PATH_SECRET },
+        { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD },
         getMeCall,
       );
 

@@ -1,8 +1,8 @@
-// Cloudflare Workers で Streamable HTTP のリモート MCP として動かす設定。
+// Cloudflare Workers で Streamable HTTP のリモート MCP として動かす設定（tesseractie の運用）。
 // 手順は docs/cloudflare-workers.md を参照。
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "chatwork-mcp-server",
+  "name": "chatwork-mcp",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   // chatworkClient.ts の AsyncLocalStorage（node:async_hooks）を使うため
@@ -11,10 +11,28 @@
     // esbuild.config.mjs と同じ置換。package.json の version と一致することを worker.test.ts で確かめている
     "__PACKAGE_VERSION__": "\"1.0.0\"",
   },
-  // Workers Logs はリクエスト URL を記録する。URL に秘密パスが含まれるため無効にしておく
+  // URL に秘密を含まなくなったので、Workers Logs を有効にする（リクエストの本文は記録されない）
   "observability": {
-    "enabled": false,
+    "enabled": true,
   },
-  // secret: CHATWORK_API_TOKEN / MCP_PATH_SECRET（wrangler secret put で登録する）
-  // 書き込み系のツールを止めるときは "vars": { "CHATWORK_READ_ONLY": "true" } を足す
+  // 公開するのは Cloudflare Access の後ろにあるカスタムドメインだけ。
+  // workers.dev / プレビュー URL は Access を通らないので無効にする。
+  // ホスト名の AAAA と Access アプリは tesseractie-cloudflare-tf-general の mcp_workers.tf（chatwork_mcp）で作る
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "chatwork-mcp.tesseractie.co.jp/*",
+      "zone_name": "tesseractie.co.jp",
+    },
+  ],
+  "vars": {
+    // Zero Trust のチームドメイン
+    "ACCESS_TEAM_DOMAIN": "cold-dream-861e.cloudflareaccess.com",
+    // tesseractie-cloudflare-tf-general の output mcp_workers_access_aud の chatwork_mcp の値
+    // 空のままだと、Worker はすべてのリクエストに 500 を返す（fail closed）
+    "ACCESS_AUD": "d62aea2001fe4ecae409d07183fd20eba22dc78a492b396dab7a39fd9937ff31",
+    // 書き込み系のツールを止めるときは "CHATWORK_READ_ONLY": "true" を足す
+  },
+  // secret: CHATWORK_API_TOKEN（wrangler secret put で登録する）
 }
