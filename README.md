@@ -96,7 +96,8 @@ Authorization: Bearer YOUR_CHATWORK_API_TOKEN
 
 Cloudflare Workers にデプロイして、リモート MCP サーバーとして使うこともできます。
 固定のヘッダを送れないクライアント（claude.ai のカスタムコネクタなど）向けに、
-トークンは Worker の secret から使い、推測できない URL パスで接続を制限します。
+トークンは Worker の secret から使います。この fork では、Worker の前段に
+Cloudflare Access を置いて接続を制限しています。
 手順は [docs/cloudflare-workers.md](docs/cloudflare-workers.md) を参照してください。
 
 ### 読み取り専用モード

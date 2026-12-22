@@ -1,4 +1,5 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
+import { verifyAccessJwt } from './access';
 import { chatworkApiTokenStorage } from './chatworkClient';
 import { createServer, parseReadOnly } from './server';
 
@@ -7,41 +8,32 @@ import { createServer, parseReadOnly } from './server';
  *
  * Node の `--transport http` と違い、Chatwork のトークンはリクエストヘッダではなく
  * Worker の secret から使う。固定の Bearer ヘッダを送れないクライアント（claude.ai の
- * カスタムコネクタなど）から、1 アカウントで使うための構成。代わりに、推測できない
- * パス `/mcp/<MCP_PATH_SECRET>` だけを受け付け、それ以外はすべて 404 にする。
- * このパスを知っている人は誰でも、secret のアカウントとして Chatwork を操作できる。
+ * カスタムコネクタなど）から、1 アカウントで使うための構成。
+ *
+ * tesseractie での運用: Worker の前段に Cloudflare Access（Managed OAuth）を置き、
+ * claude.ai の OAuth とログインは Access が担う。Worker は Access が付ける
+ * `Cf-Access-Jwt-Assertion` を検証し、通ったリクエストだけを処理する。workers.dev と
+ * プレビュー URL は Access を通らないので、`wrangler.jsonc` で無効にしている。
+ * （2026-12-23 までは、推測できない URL パスだけで接続を制限していた）
  */
 export interface Env {
   /** Chatwork の API トークン（secret） */
   CHATWORK_API_TOKEN?: string;
-  /** エンドポイントのパスに含める秘密の文字列（secret）。URL で安全な文字で 32 文字以上 */
-  MCP_PATH_SECRET?: string;
+  /** Zero Trust のチームドメイン（変数。例: `example.cloudflareaccess.com`） */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** Access アプリケーションの AUD タグ（変数） */
+  ACCESS_AUD?: string;
   /** `true` / `1` なら書き込み系のツールを公開しない（変数）。既定は false */
   CHATWORK_READ_ONLY?: string;
 }
 
-const MCP_PATH_PREFIX = '/mcp/';
+const MCP_PATH = '/mcp';
 
-/** パーセントエンコードされない文字だけを許す。照合はエンコード済みのパスに対して行うため */
-const PATH_SECRET_PATTERN = /^[A-Za-z0-9_-]{32,}$/;
-
-/**
- * 秘密パスの照合。最初に違う文字の位置で処理時間が変わらないよう、全バイトを比べる。
- * 長さの違いは漏れるが、長さだけでは秘密は推測できない。
- */
-const timingSafeEqual = (a: string, b: string): boolean => {
-  const encoder = new TextEncoder();
-  const left = encoder.encode(a);
-  const right = encoder.encode(b);
-  let diff = left.length ^ right.length;
-  for (let i = 0; i < left.length; i++) {
-    diff |= (left[i] ?? 0) ^ (right[i % right.length] ?? 0);
-  }
-  return diff === 0;
-};
-
-/** パスや設定の不備を区別できないよう、本文なしの 404 に揃える */
-const notFound = () => new Response(null, { status: 404 });
+const plain = (status: number, message: string) =>
+  new Response(message, {
+    status,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
 
 const internalError = () =>
   Response.json(
@@ -55,22 +47,28 @@ const internalError = () =>
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    // `cat file | wrangler secret put` で末尾の改行が入っても照合や API 呼び出しが壊れないよう trim する
-    const pathSecret = env.MCP_PATH_SECRET?.trim() ?? '';
-    if (!PATH_SECRET_PATTERN.test(pathSecret)) {
-      // 秘密そのものは出力しない
+    // Access の設定が空のときは何も処理しない（fail closed）
+    const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim() ?? '';
+    const aud = env.ACCESS_AUD?.trim() ?? '';
+    if (teamDomain === '' || aud === '') {
       console.error(
-        '[chatwork-mcp-server] MCP_PATH_SECRET が未設定か、形式が不正です（[A-Za-z0-9_-] で 32 文字以上）',
+        '[chatwork-mcp-server] ACCESS_TEAM_DOMAIN か ACCESS_AUD が未設定です',
       );
-      return notFound();
+      return plain(500, 'Worker is not configured');
     }
 
-    const { pathname } = new URL(request.url);
-    if (
-      !pathname.startsWith(MCP_PATH_PREFIX) ||
-      !timingSafeEqual(pathname.slice(MCP_PATH_PREFIX.length), pathSecret)
-    ) {
-      return notFound();
+    const jwt = request.headers.get('Cf-Access-Jwt-Assertion');
+    if (jwt === null) {
+      return plain(401, 'Unauthorized');
+    }
+    try {
+      await verifyAccessJwt(jwt, { teamDomain, aud });
+    } catch {
+      return plain(401, 'Unauthorized');
+    }
+
+    if (new URL(request.url).pathname !== MCP_PATH) {
+      return plain(404, 'Not Found');
     }
 
     const chatworkApiToken = env.CHATWORK_API_TOKEN?.trim() ?? '';
